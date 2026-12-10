@@ -19,7 +19,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - name: Accepter les licences Android
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -29,16 +30,16 @@ jobs:
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Renommer l'APK
-        run: cp app/build/outputs/apk/release/app-release.apk NovaPlay.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Lecteur-Z23-IPTV.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: NovaPlay-apk
-          path: NovaPlay.apk
+          name: Lecteur-Z23-IPTV
+          path: Lecteur-Z23-IPTV.apk
 
       - name: Publier dans les Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: NovaPlay 1.0.${{ github.run_number }}
-          files: NovaPlay.apk
+          name: LECTEUR Z23 IPTV 1.0.${{ github.run_number }}
+          files: Lecteur-Z23-IPTV.apk
