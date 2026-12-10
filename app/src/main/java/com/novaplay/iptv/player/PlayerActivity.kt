@@ -1,5 +1,6 @@
 package com.novaplay.iptv.player
 
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -17,13 +19,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -32,34 +33,48 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.novaplay.iptv.data.EpgItem
+import com.novaplay.iptv.data.Net
 import com.novaplay.iptv.data.PlayItem
 import com.novaplay.iptv.data.PlayQueue
 import com.novaplay.iptv.data.Prefs
 import com.novaplay.iptv.data.Repo
-import com.novaplay.iptv.data.USER_AGENT
 import com.novaplay.iptv.ui.NovaTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-enum class Panel { NONE, CHANNELS, SETTINGS }
+enum class Panel { NONE, CHANNELS, EPISODES, AUDIO, SUBS, SPEED, ASPECT }
+enum class FocusTarget { PLAY, SEEK, NONE }
 
 data class TrackOpt(val label: String, val selected: Boolean, val group: Tracks.Group?, val index: Int, val type: Int)
+
+/** Formats d'image proposés dans le lecteur. */
+data class AspectOpt(val label: String, val mode: Int, val ratio: Float?)
+
+val aspects = listOf(
+    AspectOpt("Auto", AspectRatioFrameLayout.RESIZE_MODE_FIT, null),
+    AspectOpt("Plein écran", AspectRatioFrameLayout.RESIZE_MODE_FILL, null),
+    AspectOpt("Zoom", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, null),
+    AspectOpt("16:9", AspectRatioFrameLayout.RESIZE_MODE_FILL, 16f / 9f),
+    AspectOpt("4:3", AspectRatioFrameLayout.RESIZE_MODE_FILL, 4f / 3f),
+    AspectOpt("21:9", AspectRatioFrameLayout.RESIZE_MODE_FILL, 21f / 9f)
+)
+
+val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
 /** État affiché par l'interface du lecteur. */
 class PlayerUi {
     var index by mutableIntStateOf(0)
-    var infoVisible by mutableStateOf(true)
+    var controls by mutableStateOf(false)
+    var info by mutableStateOf(true)
+    var focusTarget by mutableStateOf(FocusTarget.NONE)
+    var focusTick by mutableIntStateOf(0)
     var panel by mutableStateOf(Panel.NONE)
     var message by mutableStateOf<String?>(null)
     var digits by mutableStateOf("")
@@ -68,11 +83,13 @@ class PlayerUi {
     var speed by mutableFloatStateOf(1f)
     var epg by mutableStateOf<List<EpgItem>>(emptyList())
     var position by mutableLongStateOf(0L)
+    var buffered by mutableLongStateOf(0L)
     var duration by mutableLongStateOf(0L)
     var playing by mutableStateOf(true)
     var buffering by mutableStateOf(true)
     var isFav by mutableStateOf(false)
     var videoInfo by mutableStateOf("")
+    var hdr by mutableStateOf("")
 }
 
 @OptIn(UnstableApi::class)
@@ -87,9 +104,12 @@ class PlayerActivity : ComponentActivity() {
     private var startedOnce = false
     private val consumedDown = HashSet<Int>()
 
-    private val hideInfo = Runnable { ui.infoVisible = false }
+    private val hideControls = Runnable {
+        if (ui.panel == Panel.NONE && (ui.playing || current().live)) { ui.controls = false; ui.info = false }
+    }
     private val retry = Runnable {
         if (!::exo.isInitialized || items().isEmpty()) return@Runnable
+        Net.resetConnections()
         if (current().live) exo.seekToDefaultPosition()
         exo.prepare()
         exo.playWhenReady = true
@@ -99,110 +119,85 @@ class PlayerActivity : ComponentActivity() {
         ui.digits = ""
         if (n != null) {
             val i = items().indexOfFirst { it.num == n }
-            if (i >= 0) play(i) else ui.message = "Chaîne $n introuvable"
+            if (i >= 0) play(i) else flash("Chaîne $n introuvable")
         }
     }
+    private val clearMessage = Runnable { ui.message = null }
 
     fun items(): List<PlayItem> = PlayQueue.items
     fun current(): PlayItem = items()[ui.index]
+    fun hasEpisodes(): Boolean = items().size > 1 && !current().live
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (items().isEmpty()) { finish(); return }
-        ui.aspect = Prefs.aspect
+        ui.aspect = Prefs.aspect.coerceIn(0, aspects.lastIndex)
 
-        exo = buildPlayer()
+        exo = PlayerFactory.build(this)
+        exo.addListener(listener)
         playerView = PlayerView(this).apply {
             useController = false
             isFocusable = false
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             setKeepContentOnPlayerReset(true)
             player = exo
-            resizeMode = resizeModeFor(ui.aspect)
         }
 
         setContent {
             NovaTheme {
-                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                    val opt = aspects[ui.aspect]
                     AndroidView(
                         factory = { playerView },
-                        modifier = Modifier.fillMaxSize(),
-                        update = { it.resizeMode = resizeModeFor(ui.aspect) }
+                        modifier = if (opt.ratio != null) Modifier.aspectRatio(opt.ratio) else Modifier.fillMaxSize(),
+                        update = { it.resizeMode = opt.mode }
                     )
                     PlayerOverlay(ui, this@PlayerActivity)
                 }
             }
         }
 
-        // Mise à jour de la barre de progression.
         lifecycleScope.launch {
             while (true) {
                 ui.position = exo.currentPosition
+                ui.buffered = exo.bufferedPosition
                 ui.duration = exo.duration.coerceAtLeast(0L)
-                delay(500)
+                delay(400)
             }
         }
 
         play(PlayQueue.index.coerceIn(0, items().lastIndex))
     }
 
-    private fun resizeModeFor(a: Int) = when (a) {
-        1 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-        2 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-    }
-
-    private fun buildPlayer(): ExoPlayer {
-        val (minB, maxB, playB) = when (Prefs.buffer) {
-            0 -> Triple(4_000, 20_000, 1_000)
-            2 -> Triple(30_000, 90_000, 3_000)
-            else -> Triple(15_000, 50_000, 2_000)
-        }
-        val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(minB, maxB, playB, playB * 2)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
-        val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(USER_AGENT)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
-        // Démarrage plus rapide des flux TS (ne pas attendre une image clé IDR).
-        val extractors = DefaultExtractorsFactory()
-            .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
-            .setConstantBitrateSeekingEnabled(true)
-        val renderers = DefaultRenderersFactory(this)
-            .setEnableDecoderFallback(true)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-        val p = ExoPlayer.Builder(this, renderers)
-            .setLoadControl(load)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors))
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-        p.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                ui.buffering = state == Player.STATE_BUFFERING
-                if (state == Player.STATE_READY) { retries = 0; ui.message = null }
-                if (state == Player.STATE_ENDED && !current().live) {
-                    savePosition(finished = true)
-                    if (ui.index < items().lastIndex) play(ui.index + 1) else finish()
-                }
+    private val listener = object : Player.Listener {
+        override fun onPlaybackStateChanged(state: Int) {
+            ui.buffering = state == Player.STATE_BUFFERING
+            if (state == Player.STATE_READY) { retries = 0; ui.message = null }
+            if (state == Player.STATE_ENDED && !current().live) {
+                savePosition(finished = true)
+                if (ui.index < items().lastIndex) {
+                    flash("Épisode suivant…")
+                    play(ui.index + 1)
+                } else finish()
             }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { ui.playing = isPlaying }
-            override fun onTracksChanged(tracks: Tracks) { ui.tracksVersion++; updateVideoInfo() }
-            override fun onVideoSizeChanged(videoSize: VideoSize) { updateVideoInfo() }
-            override fun onPlayerError(error: PlaybackException) { onError(error) }
-        })
-        return p
+        }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            ui.playing = isPlaying
+            if (isPlaying) scheduleHide() else if (ui.controls) handler.removeCallbacks(hideControls)
+        }
+        override fun onTracksChanged(tracks: Tracks) { ui.tracksVersion++; updateVideoInfo(); matchDisplay() }
+        override fun onVideoSizeChanged(videoSize: VideoSize) { updateVideoInfo(); matchDisplay() }
+        override fun onPlayerError(error: PlaybackException) { onError(error) }
     }
 
+    // ---------------- Infos vidéo, 4K / HDR ----------------
     private fun updateVideoInfo() {
         val f = exo.videoFormat
         val a = exo.audioFormat
         val parts = ArrayList<String>()
+        var hdr = ""
         if (f != null && f.height > 0) {
             parts.add(when {
                 f.height >= 2000 -> "4K"
@@ -210,40 +205,92 @@ class PlayerActivity : ComponentActivity() {
                 f.height >= 700 -> "720p"
                 else -> "${f.height}p"
             })
-            if (f.frameRate > 0) parts.add("${f.frameRate.toInt()} ips")
+            if (f.frameRate > 0) parts.add("${(f.frameRate * 100).roundToInt() / 100f} ips".replace(".0 ", " "))
             f.sampleMimeType?.let { parts.add(codecName(it)) }
+            hdr = when {
+                f.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION -> "Dolby Vision"
+                f.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR10"
+                f.colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
+                else -> ""
+            }
         }
         if (a != null) {
             a.sampleMimeType?.let { parts.add(codecName(it)) }
             if (a.channelCount > 2) parts.add("${a.channelCount - 1}.1")
         }
         ui.videoInfo = parts.joinToString(" · ")
+        ui.hdr = hdr
     }
 
     private fun codecName(m: String) = when (m) {
         MimeTypes.VIDEO_H264 -> "H.264"
-        MimeTypes.VIDEO_H265 -> "H.265"
+        MimeTypes.VIDEO_H265 -> "HEVC"
         MimeTypes.VIDEO_MPEG2 -> "MPEG-2"
         MimeTypes.VIDEO_AV1 -> "AV1"
+        MimeTypes.VIDEO_VP9 -> "VP9"
+        MimeTypes.VIDEO_DOLBY_VISION -> "Dolby Vision"
         MimeTypes.AUDIO_AAC -> "AAC"
-        MimeTypes.AUDIO_AC3 -> "Dolby AC3"
-        MimeTypes.AUDIO_E_AC3 -> "Dolby E-AC3"
-        MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_MPEG_L2 -> "MP2/MP3"
+        MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+        MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital+"
+        MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD -> "DTS"
+        MimeTypes.AUDIO_TRUEHD -> "Dolby TrueHD"
+        MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_MPEG_L2 -> "MPEG"
+        MimeTypes.AUDIO_OPUS -> "Opus"
         else -> m.substringAfter('/').uppercase(Locale.ROOT)
     }
 
+    /**
+     * Adapte l'écran de la télé à la vidéo : passe en 4K pour une vidéo 4K et
+     * choisit la fréquence (24, 25, 50, 60 Hz…) qui évite les saccades.
+     */
+    private fun matchDisplay() {
+        if (!Prefs.matchDisplay || Build.VERSION.SDK_INT < 23) return
+        val f = exo.videoFormat ?: return
+        if (f.width <= 0 || f.height <= 0) return
+        @Suppress("DEPRECATION")
+        val display = (if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay) ?: return
+        val modes = display.supportedModes
+        if (modes.isNullOrEmpty()) return
+        val cur = display.mode
+        val wantW = if (f.height >= 2000) maxOf(cur.physicalWidth, 3840) else cur.physicalWidth
+        val sameRes = modes.filter { it.physicalWidth == wantW }.ifEmpty { modes.filter { it.physicalWidth == cur.physicalWidth } }
+        if (sameRes.isEmpty()) return
+        val fps = f.frameRate
+        fun score(rate: Float): Float {
+            if (fps <= 0f) return abs(rate - cur.refreshRate)
+            val ratio = rate / fps
+            val frac = abs(ratio - ratio.roundToInt())
+            return if (frac < 0.012f) ratio.roundToInt().toFloat() else 1000f + abs(rate - cur.refreshRate)
+        }
+        val best = sameRes.minByOrNull { score(it.refreshRate) } ?: return
+        if (best.modeId != cur.modeId && window.attributes.preferredDisplayModeId != best.modeId) {
+            val lp = window.attributes
+            lp.preferredDisplayModeId = best.modeId
+            window.attributes = lp
+        }
+    }
+
+    // ---------------- Erreurs et reconnexion ----------------
     private fun onError(e: PlaybackException) {
         handler.removeCallbacks(retry)
-        if (!Prefs.autoReconnect || retries >= 10) {
-            ui.message = "Lecture impossible (${e.errorCodeName}). OK pour réessayer."
+        val max = 6
+        if (!Prefs.autoReconnect || retries >= max) {
+            ui.message = PlayerFactory.explain(e.errorCode, e.errorCodeName) + "\nOK pour réessayer."
             retries = 0
             return
         }
         retries++
-        ui.message = "Reconnexion… ($retries)"
-        handler.postDelayed(retry, (800L * retries).coerceAtMost(5_000L))
+        ui.message = "Reconnexion… ($retries/$max)\n" + PlayerFactory.explain(e.errorCode, e.errorCodeName)
+        handler.postDelayed(retry, (900L * retries).coerceAtMost(5_000L))
     }
 
+    private fun flash(msg: String) {
+        ui.message = msg
+        handler.removeCallbacks(clearMessage)
+        handler.postDelayed(clearMessage, 2_500)
+    }
+
+    // ---------------- Lecture ----------------
     fun play(i: Int) {
         val list = items()
         if (list.isEmpty()) return
@@ -256,10 +303,9 @@ class PlayerActivity : ComponentActivity() {
         ui.message = null
         ui.epg = emptyList()
         ui.videoInfo = ""
+        ui.hdr = ""
         val item = list[idx]
-        val builder = MediaItem.Builder().setUri(item.url)
-        if (item.url.contains(".m3u8")) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-        exo.setMediaItem(builder.build())
+        exo.setMediaItem(PlayerFactory.item(item.url))
         if (!item.live) {
             val pos = item.resumeKey?.let { Prefs.position(it) } ?: 0L
             if (pos > 5_000) exo.seekTo(pos)
@@ -289,27 +335,55 @@ class PlayerActivity : ComponentActivity() {
         Prefs.savePosition(key, if (done) 0L else pos)
     }
 
+    /** Bandeau d'infos seul (sans boutons) : ne bloque pas le zapping. */
     fun showInfo() {
-        ui.infoVisible = true
-        handler.removeCallbacks(hideInfo)
-        handler.postDelayed(hideInfo, 5_000)
+        ui.info = true
+        scheduleHide()
     }
 
-    private fun togglePlay() {
-        if (exo.playbackState == Player.STATE_IDLE || ui.message != null) { retries = 0; retry.run(); return }
+    /** Barre de commandes avec boutons, navigable à la télécommande. */
+    fun showControls(target: FocusTarget = FocusTarget.PLAY) {
+        ui.info = true
+        ui.controls = true
+        ui.focusTarget = if (target == FocusTarget.NONE) FocusTarget.PLAY else target
+        ui.focusTick++
+        scheduleHide()
+    }
+
+    fun scheduleHide() {
+        handler.removeCallbacks(hideControls)
+        handler.postDelayed(hideControls, 5_000)
+    }
+
+    fun togglePlay() {
+        if (exo.playbackState == Player.STATE_IDLE || (ui.message != null && retries == 0 && !ui.buffering && !exo.isPlaying)) {
+            retries = 0; ui.message = null; retry.run(); return
+        }
         exo.playWhenReady = !exo.playWhenReady
-        showInfo()
     }
 
-    private fun seekBy(ms: Long) {
+    fun seekBy(ms: Long) {
+        if (current().live) return
         val d = exo.duration
         var t = exo.currentPosition + ms
         if (d > 0) t = t.coerceIn(0, d - 1000)
         exo.seekTo(t.coerceAtLeast(0))
-        showInfo()
+        ui.position = exo.currentPosition
+        scheduleHide()
     }
 
-    // ---------- Actions appelées par le menu ----------
+    fun seekStep(repeat: Int): Long = when {
+        repeat > 20 -> 120_000L
+        repeat > 8 -> 60_000L
+        repeat > 2 -> 30_000L
+        else -> 10_000L
+    }
+
+    fun nextItem() { if (current().live) play(ui.index + 1) else if (ui.index < items().lastIndex) play(ui.index + 1) }
+    fun prevItem() { if (current().live) play(ui.index - 1) else if (ui.index > 0) play(ui.index - 1) }
+    fun lastChannel() { if (lastIndex >= 0) play(lastIndex) }
+
+    // ---------------- Pistes, format, vitesse ----------------
     fun tracks(type: Int): List<TrackOpt> {
         val out = ArrayList<TrackOpt>()
         var n = 1
@@ -318,11 +392,13 @@ class PlayerActivity : ComponentActivity() {
             for (i in 0 until g.length) {
                 if (!g.isTrackSupported(i)) continue
                 val f = g.getTrackFormat(i)
-                val lang = f.language?.let { Locale(it).displayLanguage.replaceFirstChar { c -> c.uppercase() } }
+                val lang = f.language?.takeIf { it != "und" }?.let {
+                    Locale(it).getDisplayLanguage(Locale.FRANCE).replaceFirstChar { c -> c.uppercase() }
+                }
                 val name = f.label ?: lang ?: "Piste $n"
-                val extra = f.sampleMimeType?.let { codecName(it) } ?: ""
+                val codec = f.sampleMimeType?.let { codecName(it) }.orEmpty()
                 val ch = if (type == C.TRACK_TYPE_AUDIO && f.channelCount > 0) (if (f.channelCount > 2) " ${f.channelCount - 1}.1" else " stéréo") else ""
-                out.add(TrackOpt("$name  ·  $extra$ch".trimEnd(' ', '·'), g.isTrackSelected(i), g, i, type))
+                out.add(TrackOpt(listOf(name, codec + ch).filter { it.isNotBlank() }.joinToString("  ·  "), g.isTrackSelected(i), g, i, type))
                 n++
             }
         }
@@ -353,61 +429,69 @@ class PlayerActivity : ComponentActivity() {
     fun toggleFavorite() {
         val k = current().favKey ?: return
         ui.isFav = Prefs.toggleFavorite(k)
+        flash(if (ui.isFav) "Ajoutée aux favoris" else "Retirée des favoris")
     }
 
-    fun openChannel(i: Int) {
+    fun openPanel(p: Panel) { ui.panel = p; handler.removeCallbacks(hideControls) }
+
+    fun closePanel() { ui.panel = Panel.NONE; showControls(FocusTarget.PLAY) }
+
+    fun openFromPanel(i: Int) {
         ui.panel = Panel.NONE
         if (i != ui.index) play(i) else showInfo()
     }
 
-    // ---------- Télécommande ----------
+    // ---------------- Télécommande ----------------
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
-        // Le relâchement d'une touche déjà traitée ne doit pas atteindre les menus.
         if (event.action == KeyEvent.ACTION_UP && consumedDown.remove(code)) return true
+
+        // Un menu est ouvert : la télécommande navigue dedans.
         if (ui.panel != Panel.NONE) {
-            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU) {
-                if (event.action == KeyEvent.ACTION_UP) { ui.panel = Panel.NONE; showInfo() }
+            if (code == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) closePanel()
                 return true
             }
             return super.dispatchKeyEvent(event)
         }
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
-        val handled = handleKey(code, event.repeatCount)
+
+        // Touches qui marchent toujours.
+        val always = handleMediaKey(code)
+        if (always) { consumedDown.add(code); return true }
+
+        // La barre de commandes est visible : on navigue entre les boutons.
+        if (ui.controls) {
+            if (code == KeyEvent.KEYCODE_BACK) {
+                ui.controls = false
+                ui.info = false
+                consumedDown.add(code)
+                return true
+            }
+            scheduleHide()
+            return super.dispatchKeyEvent(event)
+        }
+
+        val handled = handleHiddenKey(code, event.repeatCount)
         if (handled) consumedDown.add(code)
         return handled || super.dispatchKeyEvent(event)
     }
 
-    private fun handleKey(code: Int, repeat: Int): Boolean {
-        val live = current().live
-        val zapStep = if (Prefs.reverseZap) 1 else -1
+    private fun handleMediaKey(code: Int): Boolean {
         when (code) {
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                if (live) { if (repeat == 0) play(ui.index + zapStep) } else showInfo()
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                togglePlay(); showInfo()
             }
-            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                if (live) { if (repeat == 0) play(ui.index - zapStep) } else ui.panel = Panel.SETTINGS
-            }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                if (repeat > 0) return true
-                if (ui.message != null && !ui.buffering) { retries = 0; retry.run(); ui.message = null }
-                else if (live) ui.panel = Panel.CHANNELS else togglePlay()
-            }
-            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                if (live) { if (repeat == 0 && lastIndex >= 0) play(lastIndex) }
-                else seekBy(-seekStep(repeat))
-            }
-            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                if (live) { if (repeat == 0) ui.panel = Panel.SETTINGS } else seekBy(seekStep(repeat))
-            }
-            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> ui.panel = Panel.SETTINGS
-            KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_GUIDE -> showInfo()
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> togglePlay()
-            KeyEvent.KEYCODE_BACK -> {
-                if (ui.infoVisible && !live) { ui.infoVisible = false } else finish()
-            }
+            KeyEvent.KEYCODE_CHANNEL_UP -> nextItem()
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> prevItem()
+            KeyEvent.KEYCODE_MEDIA_NEXT -> nextItem()
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> prevItem()
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(30_000); showInfo() }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-30_000); showInfo() }
+            KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_GUIDE -> showControls(FocusTarget.PLAY)
+            KeyEvent.KEYCODE_CAPTIONS -> openPanel(Panel.SUBS)
             in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
-                if (!live) return true
+                if (!current().live) return false
                 if (ui.digits.length < 5) ui.digits += (code - KeyEvent.KEYCODE_0).toString()
                 handler.removeCallbacks(applyDigits)
                 handler.postDelayed(applyDigits, 1_500)
@@ -417,14 +501,31 @@ class PlayerActivity : ComponentActivity() {
         return true
     }
 
-    private fun seekStep(repeat: Int): Long = when {
-        repeat > 20 -> 120_000L
-        repeat > 8 -> 60_000L
-        repeat > 2 -> 30_000L
-        else -> 10_000L
+    /** Barre cachée : raccourcis directs façon TiviMate / IBO. */
+    private fun handleHiddenKey(code: Int, repeat: Int): Boolean {
+        val live = current().live
+        val zap = if (Prefs.reverseZap) 1 else -1
+        when (code) {
+            KeyEvent.KEYCODE_DPAD_UP -> if (live) { if (repeat == 0) play(ui.index + zap) } else showControls(FocusTarget.PLAY)
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (live) { if (repeat == 0) play(ui.index - zap) } else showControls(FocusTarget.PLAY)
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (repeat > 0) return true
+                when {
+                    ui.message != null && !ui.buffering && !exo.isPlaying -> { retries = 0; ui.message = null; retry.run() }
+                    live -> openPanel(Panel.CHANNELS)
+                    else -> { togglePlay(); showControls(FocusTarget.PLAY) }
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (live) { if (repeat == 0) lastChannel() } else { seekBy(-seekStep(repeat)); showControls(FocusTarget.SEEK) }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (live) { if (repeat == 0) showControls(FocusTarget.PLAY) } else { seekBy(seekStep(repeat)); showControls(FocusTarget.SEEK) }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> showControls(FocusTarget.PLAY)
+            KeyEvent.KEYCODE_BACK -> finish()
+            else -> return false
+        }
+        return true
     }
 
-    // ---------- Cycle de vie ----------
+    // ---------------- Cycle de vie ----------------
     override fun onStart() {
         super.onStart()
         if (!::exo.isInitialized) return

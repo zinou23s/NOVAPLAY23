@@ -33,7 +33,8 @@ data class Movie(
     val poster: String?,
     val categoryId: String,
     val url: String,
-    val rating: String
+    val rating: String,
+    val added: Long = 0L
 ) {
     val key get() = "vod:$id"
 }
@@ -44,7 +45,8 @@ data class Series(
     val cover: String?,
     val categoryId: String,
     val plot: String,
-    val rating: String
+    val rating: String,
+    val added: Long = 0L
 )
 
 data class Episode(

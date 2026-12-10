@@ -8,9 +8,10 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <application
+        android:name=".Z23App"
         android:allowBackup="true"
-        android:banner="@drawable/banner"
-        android:icon="@drawable/ic_launcher"
+        android:banner="@drawable/banner_z23"
+        android:icon="@mipmap/ic_z23"
         android:label="@string/app_name"
         android:largeHeap="true"
         android:supportsRtl="true"

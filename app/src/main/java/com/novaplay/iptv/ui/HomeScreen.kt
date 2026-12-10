@@ -1,11 +1,18 @@
 package com.novaplay.iptv.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,12 +20,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,105 +41,259 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.novaplay.iptv.Nav
 import com.novaplay.iptv.Screen
 import com.novaplay.iptv.data.Account
+import com.novaplay.iptv.data.Channel
+import com.novaplay.iptv.data.Movie
+import com.novaplay.iptv.data.PlayItem
+import com.novaplay.iptv.data.Prefs
 import com.novaplay.iptv.data.Repo
+import com.novaplay.iptv.data.Series
+import com.novaplay.iptv.play
+import kotlinx.coroutines.delay
 
-/** Accueil façon IBO Player Pro : 3 grandes tuiles + raccourcis. */
+fun Movie.toPlayItem() = PlayItem(name, "Film", url, poster, live = false, resumeKey = key)
+
+/** Accueil dynamique : menu latéral, mise en avant qui défile, rangées de contenus. */
 @Composable
 fun HomeScreen(nav: Nav) {
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    val ctx = LocalContext.current
     val isM3u = Repo.account?.type == Account.M3U
+    var version by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        runCatching { Repo.loadLive() }; version++
+        runCatching { Repo.loadMovies() }; version++
+        if (!isM3u) { runCatching { Repo.loadSeries() }; version++ }
+    }
+    val recentChannels: List<Channel> = remember(version) {
+        val byKey = Repo.channels.associateBy { it.key }
+        Prefs.recents().mapNotNull { byKey[it] }.take(15)
+    }
+    val resume: List<Movie> = remember(version) { Repo.movies.filter { Prefs.position(it.key) > 0 }.take(15) }
+    val newMovies: List<Movie> = remember(version) { Repo.recentMovies(20) }
+    val newSeries: List<Series> = remember(version) { Repo.recentSeries(20) }
+    val featured: List<Movie> = remember(version) { newMovies.filter { !it.poster.isNullOrBlank() }.take(6) }
 
-    Column(Modifier.fillMaxSize().background(Pal.bg).padding(horizontal = 48.dp, vertical = 32.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BrandLogo()
+    var heroIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(featured.size) {
+        while (featured.size > 1) { delay(7_000); heroIndex = (heroIndex + 1) % featured.size }
+    }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(100); runCatching { first.requestFocus() } }
+
+    Row(Modifier.fillMaxSize().background(Pal.bg)) {
+        // ---------- Menu latéral ----------
+        Column(
+            Modifier.width(230.dp).fillMaxHeight().background(Pal.side).padding(horizontal = 14.dp, vertical = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(Modifier.padding(start = 6.dp, bottom = 22.dp)) { BrandLogo(42.dp) }
+            NavItem("Accueil", Ico.home, selected = true, modifier = Modifier.focusRequester(first)) { }
+            NavItem("TV en direct", Ico.tv) { nav.go(Screen.Live()) }
+            NavItem("Films", Ico.film) { nav.go(Screen.Vod(series = false)) }
+            if (!isM3u) NavItem("Séries", Ico.series) { nav.go(Screen.Vod(series = true)) }
+            NavItem("Favoris", Ico.heart) { nav.go(Screen.Live(favoritesFirst = true)) }
             Spacer(Modifier.weight(1f))
-            Box(
-                Modifier.clip(RoundedCornerShape(50)).background(Pal.card)
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            NavItem("Recharger", Ico.refresh) { nav.replaceAll(Screen.Splash) }
+            NavItem("Paramètres", Ico.sliders) { nav.go(Screen.Settings) }
+        }
+
+        // ---------- Contenu ----------
+        Pivot(0.32f) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(26.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Pal.green))
-                    Spacer(Modifier.width(8.dp))
-                    Text(Repo.expiry, color = Pal.soft, fontSize = 13.sp)
+                item {
+                    Hero(featured.getOrNull(heroIndex), onPlay = { m -> ctx.play(listOf(m.toPlayItem()), 0) })
+                }
+                if (recentChannels.isNotEmpty()) item {
+                    ContentRow("Chaînes récentes") {
+                        itemsIndexed(recentChannels, key = { i, c -> "$i-${c.key}" }) { i, c ->
+                            ChannelCard(c) { ctx.play(recentChannels.map { it.toPlayItem("Récents") }, i) }
+                        }
+                    }
+                }
+                if (resume.isNotEmpty()) item {
+                    ContentRow("Continuer à regarder") {
+                        itemsIndexed(resume, key = { i, m -> "$i-${m.key}" }) { _, m ->
+                            PosterCard(m.name, m.poster, progress = true) { ctx.play(listOf(m.toPlayItem()), 0) }
+                        }
+                    }
+                }
+                if (newMovies.isNotEmpty()) item {
+                    ContentRow("Films ajoutés récemment") {
+                        itemsIndexed(newMovies, key = { i, m -> "$i-${m.key}" }) { _, m ->
+                            PosterCard(m.name, m.poster) { ctx.play(listOf(m.toPlayItem()), 0) }
+                        }
+                    }
+                }
+                if (newSeries.isNotEmpty()) item {
+                    ContentRow("Séries ajoutées récemment") {
+                        itemsIndexed(newSeries, key = { i, s -> "$i-${s.id}" }) { _, s ->
+                            PosterCard(s.name, s.cover) { nav.go(Screen.SeriesDetail(s)) }
+                        }
+                    }
+                }
+                item {
+                    Text(
+                        Repo.expiry, color = Pal.muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(start = 40.dp)
+                    )
                 }
             }
-            Spacer(Modifier.width(20.dp))
-            Clock(28.sp)
-        }
-        Spacer(Modifier.height(28.dp))
-
-        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-            BigTile(
-                "TV en direct", "Guide des programmes, favoris, zapping rapide", Ico.tv,
-                listOf(Color(0xFF1E3A8A), Color(0xFF4F8CFF)),
-                Modifier.weight(1.35f).fillMaxHeight().focusRequester(first)
-            ) { nav.go(Screen.Live()) }
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                BigTile(
-                    "Films", "Reprise de lecture", Ico.film,
-                    listOf(Color(0xFF7C2D12), Color(0xFFF5A524)),
-                    Modifier.weight(1f).fillMaxWidth()
-                ) { nav.go(Screen.Vod(series = false)) }
-                BigTile(
-                    "Séries", if (isM3u) "Non disponible en M3U" else "Saisons et épisodes", Ico.series,
-                    listOf(Color(0xFF4C1D95), Color(0xFFA78BFA)),
-                    Modifier.weight(1f).fillMaxWidth()
-                ) { if (!isM3u) nav.go(Screen.Vod(series = true)) }
-            }
-        }
-        Spacer(Modifier.height(22.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            SmallTile("Favoris", Ico.heart) { nav.go(Screen.Live(favoritesFirst = true)) }
-            SmallTile("Recharger", Ico.refresh) { nav.replaceAll(Screen.Splash) }
-            SmallTile("Paramètres", Ico.sliders) { nav.go(Screen.Settings) }
-            SmallTile("Changer de compte", Ico.user) { nav.replaceAll(Screen.Login) }
         }
     }
 }
 
 @Composable
-private fun BigTile(
-    title: String,
-    sub: String,
+private fun NavItem(
+    label: String,
     icon: ImageVector,
-    colors: List<Color>,
-    modifier: Modifier,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    FocusBox(onClick, modifier, RoundedCornerShape(22.dp), bg = Pal.card, focusedBg = Pal.card, scale = 1.04f) { f ->
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.linearGradient(if (f) colors else listOf(Pal.card, Pal.cardHi))
+    FocusBox(
+        onClick, modifier.fillMaxWidth().height(50.dp), RoundedCornerShape(14.dp),
+        bg = if (selected) Pal.cardHi else Color.Transparent,
+        focusedBg = Pal.accent, focusedBorder = Pal.accent, scale = 1.03f
+    ) { f ->
+        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = if (f) Color.White else if (selected) Pal.accent else Pal.soft, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Text(
+                label, color = if (f || selected) Color.White else Pal.soft, fontSize = 16.sp,
+                fontWeight = if (f || selected) FontWeight.SemiBold else FontWeight.Medium
             )
-        )
-        Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Icon(icon, null, tint = if (f) Color.White else colors.last(), modifier = Modifier.size(44.dp))
-            Column {
-                Text(title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text(sub, color = if (f) Color.White.copy(alpha = 0.85f) else Pal.muted, fontSize = 15.sp)
+        }
+    }
+}
+
+@Composable
+private fun Hero(m: Movie?, onPlay: (Movie) -> Unit) {
+    Box(Modifier.fillMaxWidth().height(330.dp)) {
+        AnimatedContent(
+            targetState = m,
+            transitionSpec = { fadeIn(tween(700)) togetherWith fadeOut(tween(700)) },
+            label = "hero"
+        ) { cur ->
+            Box(Modifier.fillMaxSize()) {
+                if (cur?.poster != null) {
+                    AsyncImage(
+                        cur.poster, null, Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop, alpha = 0.55f
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3A0D16), Pal.bg))))
+                }
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.horizontalGradient(listOf(Pal.bg, Pal.bg.copy(alpha = 0.85f), Color.Transparent))
+                    )
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Pal.bg))
+                    )
+                )
+            }
+        }
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 40.dp, bottom = 10.dp).fillMaxWidth(0.55f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Pal.accentBrush).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Text("NOUVEAU", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Clock(18.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                m?.name ?: "Bienvenue sur Lecteur Z23",
+                color = Color.White, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 42.sp
+            )
+            if (m != null) {
+                val r = m.rating
+                if (r.isNotBlank() && r != "0") {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Ico.star, null, tint = Pal.gold, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(r, color = Pal.gold, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                PillButton("Regarder", { onPlay(m) }, icon = Ico.play)
             }
         }
     }
 }
 
 @Composable
-private fun SmallTile(label: String, icon: ImageVector, onClick: () -> Unit) {
-    FocusBox(onClick, Modifier.height(64.dp), RoundedCornerShape(16.dp)) { f ->
-        Row(
-            Modifier.fillMaxHeight().padding(horizontal = 22.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(icon, null, tint = if (f) Pal.bg else Pal.soft, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(12.dp))
-            Text(label, color = if (f) Pal.bg else Pal.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+private fun ContentRow(title: String, items: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+    Column {
+        Text(
+            title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 40.dp, bottom = 12.dp)
+        )
+        Pivot(0.06f) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 40.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                content = items
+            )
         }
+    }
+}
+
+@Composable
+private fun ChannelCard(c: Channel, onClick: () -> Unit) {
+    FocusBox(onClick, Modifier.width(170.dp).height(110.dp), RoundedCornerShape(16.dp), bg = Pal.card, focusedBg = Pal.cardHi, scale = 1.08f) { f ->
+        Column(
+            Modifier.fillMaxSize().padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+        ) {
+            ChannelLogo(c.logo, c.name, 52.dp, Color.Transparent)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                c.name, color = if (f) Color.White else Pal.soft, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun PosterCard(title: String, image: String?, progress: Boolean = false, onFocus: (() -> Unit)? = null, onClick: () -> Unit) {
+    Column(Modifier.width(150.dp)) {
+        FocusBox(
+            onClick, Modifier.fillMaxWidth().aspectRatio(2f / 3f), RoundedCornerShape(14.dp),
+            bg = Pal.card, focusedBg = Pal.card, scale = 1.08f, onFocus = onFocus
+        ) { _ ->
+            Text(
+                title, color = Pal.soft, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.Center).padding(10.dp), maxLines = 4
+            )
+            if (!image.isNullOrBlank()) {
+                AsyncImage(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            if (progress) {
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.5f))) {
+                    Box(Modifier.fillMaxWidth(0.5f).fillMaxHeight().background(Pal.accent))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(title, color = Pal.soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

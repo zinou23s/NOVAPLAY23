@@ -52,6 +52,7 @@ import com.novaplay.iptv.data.Prefs
 import com.novaplay.iptv.data.Repo
 import com.novaplay.iptv.data.Series
 import com.novaplay.iptv.play
+import kotlinx.coroutines.launch
 
 private data class Poster(val key: String, val title: String, val image: String?, val rating: String, val cat: String, val onClick: () -> Unit)
 
@@ -95,6 +96,9 @@ fun VodScreen(series: Boolean, nav: Nav) {
     }
     var focused by remember { mutableStateOf<Poster?>(null) }
     val firstCat = remember { FocusRequester() }
+    val firstPoster = remember { FocusRequester() }
+    val grid = remember(cat) { androidx.compose.foundation.lazy.grid.LazyGridState() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(Unit) { runCatching { firstCat.requestFocus() } }
 
     Row(Modifier.fillMaxSize().background(Pal.bg)) {
@@ -103,25 +107,34 @@ fun VodScreen(series: Boolean, nav: Nav) {
                 if (series) "Séries" else "Films", color = Pal.text, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(start = 24.dp, top = 28.dp, bottom = 12.dp)
             )
+            Pivot(0.3f) {
             LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 itemsIndexed(cats, key = { i, c -> "$i-${c.id}" }) { i, c ->
                     val sel = c.id == cat
                     FocusBox(
-                        onClick = {},
-                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                        onClick = {
+                            scope.launch {
+                                runCatching { grid.scrollToItem(0) }
+                                kotlinx.coroutines.delay(60)
+                                runCatching { firstPoster.requestFocus() }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
                             .then(if (i == 2 || (cats.size <= 2 && i == 0)) Modifier.focusRequester(firstCat) else Modifier),
                         shape = RoundedCornerShape(10.dp),
                         bg = if (sel) Pal.cardHi else Color.Transparent,
-                        borderColor = Color.Transparent, scale = 1f,
+                        focusedBg = Pal.accent, focusedBorder = Pal.accent, scale = 1.02f, glow = false,
                         onFocus = { cat = c.id }
                     ) { f ->
                         Text(
-                            c.name, color = if (f) Pal.bg else if (sel) Color.White else Pal.soft,
-                            fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            c.name, color = if (f || sel) Color.White else Pal.soft,
+                            fontSize = 16.sp, fontWeight = if (f || sel) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 12.dp)
                         )
                     }
                 }
+            }
             }
         }
         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -142,35 +155,21 @@ fun VodScreen(series: Boolean, nav: Nav) {
             if (posters.isEmpty()) {
                 Text("Rien à afficher ici.", color = Pal.muted, fontSize = 15.sp, modifier = Modifier.padding(28.dp))
             }
+            Pivot(0.3f) {
             LazyVerticalGrid(
+                state = grid,
                 columns = GridCells.Adaptive(150.dp),
                 contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 12.dp, bottom = 28.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                itemsIndexed(posters, key = { i, p -> "$i-${p.key}" }) { _, p ->
-                    PosterCard(p.title, p.image, onFocus = { focused = p }, onClick = p.onClick)
+                itemsIndexed(posters, key = { i, p -> "$i-${p.key}" }) { i, p ->
+                    Box(if (i == 0) Modifier.focusRequester(firstPoster) else Modifier) {
+                        PosterCard(p.title, p.image, onFocus = { focused = p }, onClick = p.onClick)
+                    }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun PosterCard(title: String, image: String?, onFocus: () -> Unit, onClick: () -> Unit) {
-    FocusBox(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
-        shape = RoundedCornerShape(12.dp),
-        bg = Pal.card, focusedBg = Pal.card, scale = 1.07f,
-        onFocus = onFocus
-    ) { _ ->
-        Text(
-            title, color = Pal.soft, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.align(Alignment.Center).padding(10.dp), maxLines = 4
-        )
-        if (!image.isNullOrBlank()) {
-            AsyncImage(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
         }
     }
 }

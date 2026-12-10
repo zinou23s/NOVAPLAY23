@@ -5,14 +5,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-const val USER_AGENT = "NovaPlay/1.0 (Linux; Android)"
 
 private fun JSONObject.str(k: String): String {
     val v = opt(k)
@@ -61,33 +57,7 @@ object Repo {
         return sb.toString()
     }
 
-    fun http(url: String): String {
-        var u = url
-        var redirects = 0
-        while (true) {
-            val c = URL(u).openConnection() as HttpURLConnection
-            c.connectTimeout = 15000
-            c.readTimeout = 60000
-            c.instanceFollowRedirects = false
-            c.setRequestProperty("User-Agent", USER_AGENT)
-            val code = c.responseCode
-            if (code in 300..399 && redirects < 5) {
-                val loc = c.getHeaderField("Location")
-                c.disconnect()
-                if (loc == null) throw IllegalStateException("Redirection invalide")
-                u = URL(URL(u), loc).toString()
-                redirects++
-                continue
-            }
-            if (code !in 200..299) {
-                c.disconnect()
-                throw IllegalStateException("Erreur serveur ($code)")
-            }
-            val body = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            c.disconnect()
-            return body
-        }
-    }
+    fun http(url: String): String = Net.get(url)
 
     // ---------------- Connexion ----------------
     suspend fun login(a: Account) = withContext(Dispatchers.IO) {
@@ -166,7 +136,8 @@ object Repo {
                         poster = o.str("stream_icon").ifBlank { null },
                         categoryId = o.str("category_id"),
                         url = "${base()}/movie/${a.user}/${a.pass}/$id.$ext",
-                        rating = o.str("rating")
+                        rating = o.str("rating"),
+                        added = o.str("added").toLongOrNull() ?: 0L
                     )
                 )
             }
@@ -193,7 +164,8 @@ object Repo {
                         cover = o.str("cover").ifBlank { null },
                         categoryId = o.str("category_id"),
                         plot = o.str("plot"),
-                        rating = o.str("rating")
+                        rating = o.str("rating"),
+                        added = o.str("last_modified").toLongOrNull() ?: 0L
                     )
                 )
             }
@@ -231,6 +203,9 @@ object Repo {
         }
         out
     }
+
+    fun recentMovies(n: Int): List<Movie> = movies.sortedByDescending { it.added }.take(n)
+    fun recentSeries(n: Int): List<Series> = series.sortedByDescending { it.added }.take(n)
 
     // ---------------- Guide (EPG court) ----------------
     suspend fun shortEpg(streamId: String?): List<EpgItem> = withContext(Dispatchers.IO) {

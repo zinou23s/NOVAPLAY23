@@ -73,7 +73,19 @@ object Prefs {
     var reverseZap: Boolean
         get() = sp.getBoolean("reverse_zap", false)
         set(v) { sp.edit().putBoolean("reverse_zap", v).apply() }
-    /** 0 ajuster, 1 remplir, 2 zoom */
+    /** Identité envoyée au serveur (voir Net.userAgents). */
+    var userAgent: Int
+        get() = sp.getInt("user_agent", 0)
+        set(v) { sp.edit().putInt("user_agent", v).apply() }
+    /** Aperçu vidéo dans la liste des chaînes. */
+    var livePreview: Boolean
+        get() = sp.getBoolean("live_preview", true)
+        set(v) { sp.edit().putBoolean("live_preview", v).apply() }
+    /** Adapter l'écran à la vidéo (4K, fréquence d'images). */
+    var matchDisplay: Boolean
+        get() = sp.getBoolean("match_display", true)
+        set(v) { sp.edit().putBoolean("match_display", v).apply() }
+    /** Format d'image (voir PlayerActivity.aspects). */
     var aspect: Int
         get() = sp.getInt("aspect", 0)
         set(v) { sp.edit().putInt("aspect", v).apply() }
