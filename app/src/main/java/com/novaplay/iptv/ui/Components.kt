@@ -97,8 +97,8 @@ fun BrandLogo() {
             androidx.compose.material3.Icon(Ico.play, null, tint = Pal.bg, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(10.dp))
-        Text("Nova", color = Pal.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("Play", color = Pal.accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("LECTEUR Z23 ", color = Pal.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("IPTV", color = Pal.accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }
 }
 
