@@ -49,7 +49,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-enum class Panel { NONE, CHANNELS, EPISODES, AUDIO, SUBS, SPEED, ASPECT }
+enum class Panel { NONE, CHANNELS, EPISODES, AUDIO, SUBS, SPEED, ASPECT, RESUME }
 enum class FocusTarget { PLAY, SEEK, NONE }
 
 data class TrackOpt(val label: String, val selected: Boolean, val group: Tracks.Group?, val index: Int, val type: Int)
@@ -66,7 +66,7 @@ val aspects = listOf(
     AspectOpt("21:9", AspectRatioFrameLayout.RESIZE_MODE_FILL, 21f / 9f)
 )
 
-val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+val speeds = listOf(0.5f, 0.75f, 1f, 1.1f, 1.15f, 1.2f, 1.25f, 1.5f, 2f)
 
 /** État affiché par l'interface du lecteur. */
 class PlayerUi {
@@ -87,9 +87,11 @@ class PlayerUi {
     var duration by mutableLongStateOf(0L)
     var playing by mutableStateOf(true)
     var buffering by mutableStateOf(true)
-    var isFav by mutableStateOf(false)
+    var isFav1 by mutableStateOf(false)
+    var isFav2 by mutableStateOf(false)
     var videoInfo by mutableStateOf("")
     var hdr by mutableStateOf("")
+    var resumeAt by mutableLongStateOf(0L)
 }
 
 @OptIn(UnstableApi::class)
@@ -101,6 +103,8 @@ class PlayerActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var retries = 0
     private var lastIndex = -1
+    /** Élément réellement chargé dans le lecteur (-1 = rien encore). */
+    private var loadedIndex = -1
     private var startedOnce = false
     private val consumedDown = HashSet<Int>()
 
@@ -305,15 +309,21 @@ class PlayerActivity : ComponentActivity() {
         ui.videoInfo = ""
         ui.hdr = ""
         val item = list[idx]
-        exo.setMediaItem(PlayerFactory.item(item.url))
-        if (!item.live) {
-            val pos = item.resumeKey?.let { Prefs.position(it) } ?: 0L
-            if (pos > 5_000) exo.seekTo(pos)
-        }
+        val resume = if (item.live) 0L else (item.resumeKey?.let { Prefs.position(it) } ?: 0L)
+        exo.setMediaItem(PlayerFactory.item(item.url), if (resume > 5_000) resume else 0L)
+        loadedIndex = idx
         exo.playbackParameters = PlaybackParameters(if (item.live) 1f else ui.speed)
         exo.prepare()
-        exo.playWhenReady = true
-        ui.isFav = item.favKey?.let { Prefs.isFavorite(it) } ?: false
+        if (resume > 5_000) {
+            // On demande : reprendre où on s'était arrêté, ou recommencer ?
+            exo.playWhenReady = false
+            ui.resumeAt = resume
+            openPanel(Panel.RESUME)
+        } else {
+            exo.playWhenReady = true
+        }
+        ui.isFav1 = item.favKey?.let { Prefs.isFavorite(it, 1) } ?: false
+        ui.isFav2 = item.favKey?.let { Prefs.isFavorite(it, 2) } ?: false
         if (item.live) {
             item.favKey?.let { Prefs.addRecent(it) }
             lifecycleScope.launch {
@@ -325,8 +335,9 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun savePosition(finished: Boolean = false) {
-        if (!::exo.isInitialized || items().isEmpty()) return
-        val item = items().getOrNull(ui.index) ?: return
+        if (!::exo.isInitialized || items().isEmpty() || loadedIndex < 0) return
+        if (ui.panel == Panel.RESUME) return
+        val item = items().getOrNull(loadedIndex) ?: return
         val key = item.resumeKey ?: return
         if (item.live) return
         val pos = exo.currentPosition
@@ -426,15 +437,27 @@ class PlayerActivity : ComponentActivity() {
 
     fun setSpeed(s: Float) { ui.speed = s; exo.playbackParameters = PlaybackParameters(s) }
 
-    fun toggleFavorite() {
+    fun toggleFavorite(list: Int) {
         val k = current().favKey ?: return
-        ui.isFav = Prefs.toggleFavorite(k)
-        flash(if (ui.isFav) "Ajoutée aux favoris" else "Retirée des favoris")
+        val on = Prefs.toggleFavorite(k, list)
+        if (list == 2) ui.isFav2 = on else ui.isFav1 = on
+        flash(if (on) "Ajouté aux Favoris $list" else "Retiré des Favoris $list")
     }
 
     fun openPanel(p: Panel) { ui.panel = p; handler.removeCallbacks(hideControls) }
 
-    fun closePanel() { ui.panel = Panel.NONE; showControls(FocusTarget.PLAY) }
+    fun closePanel() {
+        if (ui.panel == Panel.RESUME) { chooseResume(true); return }
+        ui.panel = Panel.NONE; showControls(FocusTarget.PLAY)
+    }
+
+    /** Reprendre là où on s'était arrêté (true) ou recommencer depuis le début (false). */
+    fun chooseResume(resume: Boolean) {
+        ui.panel = Panel.NONE
+        if (!resume) exo.seekTo(0)
+        exo.playWhenReady = true
+        showInfo()
+    }
 
     fun openFromPanel(i: Int) {
         ui.panel = Panel.NONE

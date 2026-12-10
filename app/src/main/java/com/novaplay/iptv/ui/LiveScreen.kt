@@ -70,6 +70,7 @@ import java.util.Locale
 private data class Group(val id: String, val name: String)
 
 private const val G_FAV = "__fav"
+private const val G_FAV2 = "__fav2"
 private const val G_RECENT = "__recent"
 private const val G_ALL = "__all"
 
@@ -99,39 +100,44 @@ fun LiveScreen(favoritesFirst: Boolean) {
 
     var refresh by remember { mutableIntStateOf(0) }
     val groups = remember {
-        listOf(Group(G_FAV, "Favoris"), Group(G_RECENT, "Récents"), Group(G_ALL, "Toutes les chaînes")) +
+        listOf(Group(G_FAV, "Favoris 1"), Group(G_FAV2, "Favoris 2"), Group(G_RECENT, "Récents"), Group(G_ALL, "Toutes les chaînes")) +
             Repo.liveCats.map { Group(it.id, it.name) }
     }
     val counts = remember(refresh) {
         val byCat = Repo.channels.groupingBy { it.categoryId }.eachCount()
         groups.associate { g ->
             g.id to when (g.id) {
-                G_FAV -> Prefs.favorites().count { it.startsWith("live:") }
+                G_FAV -> Prefs.favorites(1).count { it.startsWith("live:") }
+                G_FAV2 -> Prefs.favorites(2).count { it.startsWith("live:") }
                 G_RECENT -> Prefs.recents().size
                 G_ALL -> Repo.channels.size
                 else -> byCat[g.id] ?: 0
             }
         }
     }
-    val startGroup = if (favoritesFirst) G_FAV else (groups.getOrNull(3)?.id ?: G_ALL)
+    val startGroup = if (favoritesFirst) G_FAV else (groups.getOrNull(4)?.id ?: G_ALL)
     var group by remember { mutableStateOf(startGroup) }
     val groupName = groups.firstOrNull { it.id == group }?.name ?: ""
     val channels = remember(group, refresh) {
         when (group) {
-            G_FAV -> { val f = Prefs.favorites(); Repo.channels.filter { f.contains(it.key) } }
+            G_FAV -> { val f = Prefs.favorites(1); Repo.channels.filter { f.contains(it.key) } }
+            G_FAV2 -> { val f = Prefs.favorites(2); Repo.channels.filter { f.contains(it.key) } }
             G_RECENT -> { val byKey = Repo.channels.associateBy { it.key }; Prefs.recents().mapNotNull { byKey[it] } }
             G_ALL -> Repo.channels
             else -> Repo.channels.filter { it.categoryId == group }
         }
     }
-    val favs = remember(refresh) { Prefs.favorites() }
+    val favs = remember(refresh) { Prefs.favorites(1) + Prefs.favorites(2) }
     var focused by remember { mutableStateOf<Channel?>(null) }
     var epg by remember { mutableStateOf<List<EpgItem>>(emptyList()) }
+    var epgLoading by remember { mutableStateOf(false) }
     LaunchedEffect(focused) {
         epg = emptyList()
         val c = focused ?: return@LaunchedEffect
-        delay(300)
+        epgLoading = true
+        delay(250)
         epg = Repo.shortEpg(c.streamId)
+        epgLoading = false
     }
     val groupFocus = remember { FocusRequester() }
     val channelFocus = remember { FocusRequester() }
@@ -195,7 +201,7 @@ fun LiveScreen(favoritesFirst: Boolean) {
             )
             if (channels.isEmpty()) {
                 Text(
-                    if (group == G_FAV) "Aucun favori. Dans le lecteur, ouvre le menu et choisis « Favori »."
+                    if (group == G_FAV || group == G_FAV2) "Aucun favori ici. Dans le lecteur, ouvre les commandes et choisis « Favoris 1 » ou « Favoris 2 »."
                     else "Aucune chaîne dans ce bouquet.",
                     color = Pal.muted, fontSize = 15.sp, modifier = Modifier.padding(22.dp)
                 )
@@ -266,7 +272,10 @@ fun LiveScreen(favoritesFirst: Boolean) {
                 Spacer(Modifier.height(16.dp))
                 val now = epg.firstOrNull { it.start <= System.currentTimeMillis() } ?: epg.firstOrNull()
                 if (now == null) {
-                    Text("Pas de guide des programmes pour cette chaîne.", color = Pal.muted, fontSize = 14.sp)
+                    Text(
+                        if (epgLoading) "Chargement du programme…" else "Pas de guide des programmes pour cette chaîne.",
+                        color = Pal.muted, fontSize = 14.sp
+                    )
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         LiveBadge()
@@ -279,10 +288,12 @@ fun LiveScreen(favoritesFirst: Boolean) {
                     EpgProgress(now)
                     if (now.desc.isNotBlank()) {
                         Spacer(Modifier.height(10.dp))
-                        Text(now.desc, color = Pal.soft, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(now.desc, color = Pal.soft, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(12.dp))
-                    epg.filter { it !== now }.take(2).forEach {
+                    Text("À SUIVRE", color = Pal.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Spacer(Modifier.height(4.dp))
+                    epg.filter { it !== now }.take(4).forEach {
                         Row(Modifier.padding(vertical = 3.dp)) {
                             Text(hhmm(it.start), color = Pal.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(58.dp))
                             Text(it.title, color = Pal.soft, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

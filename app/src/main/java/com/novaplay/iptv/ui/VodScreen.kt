@@ -72,24 +72,34 @@ fun VodScreen(series: Boolean, nav: Nav) {
     if (loading) { Loading(if (series) "Chargement des séries…" else "Chargement des films…"); return }
     error?.let { ErrorBox(it) { attempt++ }; return }
 
-    val cats: List<Category> = remember {
-        listOf(Category("__all", "Tout"), Category("__resume", "Continuer à regarder")) +
-            (if (series) Repo.seriesCats else Repo.movieCats)
+    val special: List<Category> = remember {
+        listOf(Category("__all", "Tout"), Category("__fav1", "Favoris 1"), Category("__fav2", "Favoris 2")) +
+            (if (series) emptyList() else listOf(Category("__resume", "Continuer à regarder")))
     }
-    var cat by remember { mutableStateOf(cats.getOrNull(2)?.id ?: "__all") }
-    val posters: List<Poster> = remember(cat) {
+    val cats: List<Category> = remember { special + (if (series) Repo.seriesCats else Repo.movieCats) }
+    val startIndex = if (cats.size > special.size) special.size else 0
+    var cat by remember { mutableStateOf(cats.getOrNull(startIndex)?.id ?: "__all") }
+    var favTick by remember { mutableIntStateOf(0) }
+    val posters: List<Poster> = remember(cat, favTick) {
         if (series) {
-            Repo.series.filter { cat == "__all" || cat == "__resume" || it.categoryId == cat }
-                .map { s -> Poster("s:${s.id}", s.name, s.cover, s.rating, s.categoryId) { nav.go(Screen.SeriesDetail(s)) } }
+            val list = when (cat) {
+                "__all" -> Repo.series
+                "__fav1" -> { val f = Prefs.favorites(1); Repo.series.filter { f.contains("series:${it.id}") } }
+                "__fav2" -> { val f = Prefs.favorites(2); Repo.series.filter { f.contains("series:${it.id}") } }
+                else -> Repo.series.filter { it.categoryId == cat }
+            }
+            list.map { s -> Poster("s:${s.id}", s.name, s.cover, s.rating, s.categoryId) { nav.go(Screen.SeriesDetail(s)) } }
         } else {
             val list = when (cat) {
                 "__all" -> Repo.movies
+                "__fav1" -> { val f = Prefs.favorites(1); Repo.movies.filter { f.contains(it.key) } }
+                "__fav2" -> { val f = Prefs.favorites(2); Repo.movies.filter { f.contains(it.key) } }
                 "__resume" -> Repo.movies.filter { Prefs.position(it.key) > 0 }
                 else -> Repo.movies.filter { it.categoryId == cat }
             }
             list.map { m ->
                 Poster(m.key, m.name, m.poster, m.rating, m.categoryId) {
-                    ctx.play(listOf(PlayItem(m.name, "Film", m.url, m.poster, live = false, resumeKey = m.key)), 0)
+                    ctx.play(listOf(m.toPlayItem()), 0)
                 }
             }
         }
@@ -120,11 +130,11 @@ fun VodScreen(series: Boolean, nav: Nav) {
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(48.dp)
-                            .then(if (i == 2 || (cats.size <= 2 && i == 0)) Modifier.focusRequester(firstCat) else Modifier),
+                            .then(if (i == startIndex) Modifier.focusRequester(firstCat) else Modifier),
                         shape = RoundedCornerShape(10.dp),
                         bg = if (sel) Pal.cardHi else Color.Transparent,
                         focusedBg = Pal.accent, focusedBorder = Pal.accent, scale = 1.02f, glow = false,
-                        onFocus = { cat = c.id }
+                        onFocus = { if (cat != c.id) { cat = c.id; favTick++ } }
                     ) { f ->
                         Text(
                             c.name, color = if (f || sel) Color.White else Pal.soft,
@@ -153,7 +163,7 @@ fun VodScreen(series: Boolean, nav: Nav) {
                 Clock(24.sp)
             }
             if (posters.isEmpty()) {
-                Text("Rien à afficher ici.", color = Pal.muted, fontSize = 15.sp, modifier = Modifier.padding(28.dp))
+                Text(if (cat == "__fav1" || cat == "__fav2") "Aucun favori ici. Ajoute-les depuis le lecteur (films) ou la fiche de la série (boutons Fav 1 / Fav 2)." else "Rien à afficher ici.", color = Pal.muted, fontSize = 15.sp, modifier = Modifier.padding(28.dp))
             }
             Pivot(0.3f) {
             LazyVerticalGrid(
@@ -207,7 +217,14 @@ fun SeriesScreen(s: Series) {
                 Spacer(Modifier.height(10.dp))
                 Text(s.plot, color = Pal.soft, fontSize = 15.sp, lineHeight = 22.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.65f))
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(16.dp))
+            var fav1 by remember { mutableStateOf(Prefs.isFavorite("series:${s.id}", 1)) }
+            var fav2 by remember { mutableStateOf(Prefs.isFavorite("series:${s.id}", 2)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillButton(if (fav1) "Favoris 1 ✓" else "Favoris 1", { fav1 = Prefs.toggleFavorite("series:${s.id}", 1) }, selected = fav1, icon = Ico.heart)
+                PillButton(if (fav2) "Favoris 2 ✓" else "Favoris 2", { fav2 = Prefs.toggleFavorite("series:${s.id}", 2) }, selected = fav2, icon = Ico.heart)
+            }
+            Spacer(Modifier.height(18.dp))
             if (keys.isEmpty()) Text("Aucun épisode disponible.", color = Pal.muted, fontSize = 15.sp)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(keys) { i, k ->

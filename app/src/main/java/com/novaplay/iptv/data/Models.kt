@@ -5,8 +5,17 @@ data class Account(
     val server: String = "",
     val user: String = "",
     val pass: String = "",
-    val m3u: String = ""
+    val m3u: String = "",
+    /** Identifiant interne de la playlist ("" = la toute première, créée avant la v1.3). */
+    val id: String = "",
+    /** Nom affiché (ex. « Serveur 1 »). */
+    val name: String = ""
 ) {
+    /** Petit texte pour reconnaître le serveur. */
+    val host: String
+        get() = (if (type == XTREAM) server else m3u)
+            .substringAfter("://").substringBefore("/").substringBefore("?")
+
     companion object {
         const val XTREAM = "xtream"
         const val M3U = "m3u"

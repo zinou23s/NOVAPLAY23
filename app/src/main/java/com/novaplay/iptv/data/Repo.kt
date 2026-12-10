@@ -213,8 +213,8 @@ object Repo {
         if (a == null || a.type != Account.XTREAM || streamId == null) return@withContext emptyList()
         val now = System.currentTimeMillis()
         epgCache[streamId]?.let { (t, l) -> if (now - t < 5 * 60_000) return@withContext l.filter { it.end > now } }
-        val list = runCatching {
-            val arr = JSONObject(http(api("get_short_epg", "&stream_id=$streamId&limit=6"))).optJSONArray("epg_listings")
+        fun parse(action: String, extra: String): List<EpgItem> = runCatching {
+            val arr = JSONObject(http(api(action, extra))).optJSONArray("epg_listings")
             val out = ArrayList<EpgItem>()
             if (arr != null) for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -227,8 +227,11 @@ object Repo {
                     )
                 )
             }
-            out.filter { it.end > now }
+            out.filter { it.end > now && it.start > 0 }.sortedBy { it.start }
         }.getOrDefault(emptyList())
+        // Guide court d'abord ; s'il est vide, on essaie le guide complet du jour.
+        val list = parse("get_short_epg", "&stream_id=$streamId&limit=8")
+            .ifEmpty { parse("get_simple_data_table", "&stream_id=$streamId").take(8) }
         epgCache[streamId] = now to list
         list
     }

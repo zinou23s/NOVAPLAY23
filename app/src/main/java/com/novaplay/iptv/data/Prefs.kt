@@ -11,53 +11,100 @@ object Prefs {
         if (!::sp.isInitialized) sp = ctx.applicationContext.getSharedPreferences("novaplay", Context.MODE_PRIVATE)
     }
 
-    var account: Account?
+    // ---- Playlists (plusieurs serveurs) ----
+    private fun Account.toJson() = org.json.JSONObject()
+        .put("id", id).put("name", name).put("type", type).put("server", server)
+        .put("user", user).put("pass", pass).put("m3u", m3u)
+
+    private fun accFromJson(o: org.json.JSONObject) = Account(
+        type = o.optString("type", Account.XTREAM), server = o.optString("server"), user = o.optString("user"),
+        pass = o.optString("pass"), m3u = o.optString("m3u"), id = o.optString("id"), name = o.optString("name")
+    )
+
+    /** Toutes les playlists enregistrées. */
+    var accounts: List<Account>
         get() {
-            val t = sp.getString("acc_type", null) ?: return null
-            return Account(
-                type = t,
-                server = sp.getString("acc_server", "") ?: "",
-                user = sp.getString("acc_user", "") ?: "",
-                pass = sp.getString("acc_pass", "") ?: "",
-                m3u = sp.getString("acc_m3u", "") ?: ""
-            )
+            val raw = sp.getString("accounts", null)
+            if (raw == null) {
+                // Ancienne version : un seul compte enregistré à part, on le reprend.
+                val t = sp.getString("acc_type", null) ?: return emptyList()
+                return listOf(
+                    Account(
+                        type = t,
+                        server = sp.getString("acc_server", "") ?: "",
+                        user = sp.getString("acc_user", "") ?: "",
+                        pass = sp.getString("acc_pass", "") ?: "",
+                        m3u = sp.getString("acc_m3u", "") ?: "",
+                        id = "", name = "Ma playlist"
+                    )
+                )
+            }
+            val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::accFromJson) }
         }
         set(v) {
-            val e = sp.edit()
-            if (v == null) {
-                e.remove("acc_type").remove("acc_server").remove("acc_user").remove("acc_pass").remove("acc_m3u")
-            } else {
-                e.putString("acc_type", v.type).putString("acc_server", v.server).putString("acc_user", v.user)
-                    .putString("acc_pass", v.pass).putString("acc_m3u", v.m3u)
-            }
-            e.apply()
+            val arr = JSONArray(); v.forEach { arr.put(it.toJson()) }
+            sp.edit().putString("accounts", arr.toString()).apply()
         }
 
+    var activeId: String
+        get() = sp.getString("active_id", "") ?: ""
+        set(v) { sp.edit().putString("active_id", v).apply() }
+
+    /** Playlist en cours d'utilisation. */
+    val account: Account?
+        get() = accounts.let { l -> l.firstOrNull { it.id == activeId } ?: l.firstOrNull() }
+
+    /** Ajoute (ou met à jour) une playlist et la rend active. */
+    fun saveAccount(a: Account): Account {
+        val list = accounts.toMutableList()
+        val withId = a
+        val i = list.indexOfFirst { it.id == withId.id }
+        if (i >= 0) list[i] = withId else list.add(withId)
+        accounts = list
+        activeId = withId.id
+        return withId
+    }
+
+    fun newId(): String = java.lang.Long.toString(System.currentTimeMillis(), 36)
+
+    fun deleteAccount(id: String) {
+        val list = accounts.filter { it.id != id }
+        accounts = list
+        if (activeId == id) activeId = list.firstOrNull()?.id ?: ""
+    }
+
+    /** Suffixe propre à la playlist active : chaque serveur garde ses favoris, récents et reprises. */
+    private val sfx: String
+        get() = account?.id?.takeIf { it.isNotEmpty() }?.let { "_$it" } ?: ""
+
     // ---- Favoris ----
-    fun favorites(): Set<String> = sp.getStringSet("favs", emptySet())?.toSet() ?: emptySet()
-    fun isFavorite(key: String) = favorites().contains(key)
-    fun toggleFavorite(key: String): Boolean {
-        val s = favorites().toMutableSet()
+    /** Deux listes de favoris par playlist : 1 et 2. */
+    private fun favName(list: Int) = (if (list == 2) "favs2" else "favs") + sfx
+    fun favorites(list: Int = 1): Set<String> = sp.getStringSet(favName(list), emptySet())?.toSet() ?: emptySet()
+    fun isFavorite(key: String, list: Int = 1) = favorites(list).contains(key)
+    fun toggleFavorite(key: String, list: Int = 1): Boolean {
+        val s = favorites(list).toMutableSet()
         val now = if (s.contains(key)) { s.remove(key); false } else { s.add(key); true }
-        sp.edit().putStringSet("favs", s).apply()
+        sp.edit().putStringSet(favName(list), s).apply()
         return now
     }
 
     // ---- Chaînes récentes ----
     fun recents(): List<String> {
-        val arr = runCatching { JSONArray(sp.getString("recents", "[]")) }.getOrNull() ?: return emptyList()
+        val arr = runCatching { JSONArray(sp.getString("recents$sfx", "[]")) }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).map { arr.optString(it) }
     }
     fun addRecent(key: String) {
         val l = recents().toMutableList()
         l.remove(key); l.add(0, key)
         val arr = JSONArray(); l.take(30).forEach { arr.put(it) }
-        sp.edit().putString("recents", arr.toString()).apply()
+        sp.edit().putString("recents$sfx", arr.toString()).apply()
     }
 
     // ---- Reprise films / épisodes ----
-    fun position(key: String): Long = sp.getLong("pos_$key", 0L)
-    fun savePosition(key: String, pos: Long) { sp.edit().putLong("pos_$key", pos).apply() }
+    fun position(key: String): Long = sp.getLong("pos$sfx" + "_$key", 0L)
+    fun savePosition(key: String, pos: Long) { sp.edit().putLong("pos$sfx" + "_$key", pos).apply() }
 
     // ---- Réglages ----
     /** 0 = faible (zapping rapide), 1 = moyenne, 2 = élevée (connexion instable) */

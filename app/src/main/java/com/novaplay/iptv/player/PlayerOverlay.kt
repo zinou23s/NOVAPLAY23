@@ -112,7 +112,7 @@ fun PlayerOverlay(ui: PlayerUi, act: PlayerActivity) {
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (ui.isFav) Icon(Ico.heart, null, tint = Pal.accent, modifier = Modifier.size(20.dp).padding(end = 4.dp))
+                    if (ui.isFav1 || ui.isFav2) Icon(Ico.heart, null, tint = Pal.accent, modifier = Modifier.size(20.dp).padding(end = 4.dp))
                     if (ui.hdr.isNotBlank()) { Chip(ui.hdr, Pal.gold); Spacer(Modifier.width(8.dp)) }
                     if (ui.videoInfo.isNotBlank()) Chip(ui.videoInfo, Color.White)
                     Spacer(Modifier.width(18.dp))
@@ -177,6 +177,14 @@ fun PlayerOverlay(ui: PlayerUi, act: PlayerActivity) {
             enter = slideInHorizontally { -it } + fadeIn(), exit = slideOutHorizontally { -it } + fadeOut()
         ) {
             QueuePanel(ui, act)
+        }
+
+        // ---------- Reprendre ou recommencer ----------
+        AnimatedVisibility(
+            ui.panel == Panel.RESUME, enter = fadeIn(), exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            ResumeDialog(ui, act)
         }
 
         // ---------- Options (droite) ----------
@@ -311,6 +319,10 @@ private fun VodButtons(ui: PlayerUi, act: PlayerActivity, playFocus: FocusReques
         if (episodes) CtrlButton(Ico.next, enabled = ui.index < act.items().lastIndex) { act.nextItem() }
         Spacer(Modifier.weight(1f))
         if (episodes) CtrlButton(Ico.list, "Épisodes") { act.openPanel(Panel.EPISODES) }
+        if (act.current().favKey != null) {
+            CtrlButton(Ico.heart, if (ui.isFav1) "1 ✓" else "Fav 1") { act.toggleFavorite(1) }
+            CtrlButton(Ico.heart, if (ui.isFav2) "2 ✓" else "Fav 2") { act.toggleFavorite(2) }
+        }
         CtrlButton(Ico.audio, "Audio") { act.openPanel(Panel.AUDIO) }
         CtrlButton(Ico.subs, "Sous-titres") { act.openPanel(Panel.SUBS) }
         CtrlButton(Ico.speed, if (ui.speed == 1f) "Vitesse" else speedLabel(ui.speed)) { act.openPanel(Panel.SPEED) }
@@ -324,7 +336,10 @@ private fun LiveButtons(ui: PlayerUi, act: PlayerActivity, playFocus: FocusReque
         CtrlButton(Ico.list, "Chaînes", modifier = Modifier.focusRequester(playFocus)) { act.openPanel(Panel.CHANNELS) }
         CtrlButton(Ico.prev) { act.prevItem() }
         CtrlButton(Ico.next) { act.nextItem() }
-        if (act.current().favKey != null) CtrlButton(Ico.heart, if (ui.isFav) "Favori ✓" else "Favori") { act.toggleFavorite() }
+        if (act.current().favKey != null) {
+            CtrlButton(Ico.heart, if (ui.isFav1) "Fav 1 ✓" else "Fav 1") { act.toggleFavorite(1) }
+            CtrlButton(Ico.heart, if (ui.isFav2) "Fav 2 ✓" else "Fav 2") { act.toggleFavorite(2) }
+        }
         Spacer(Modifier.weight(1f))
         CtrlButton(Ico.audio, "Audio") { act.openPanel(Panel.AUDIO) }
         CtrlButton(Ico.subs, "Sous-titres") { act.openPanel(Panel.SUBS) }
@@ -450,6 +465,40 @@ private fun Option(label: String, selected: Boolean, fr: FocusRequester?, onClic
                 label, color = Color.White, fontSize = 16.sp, fontWeight = if (selected || f) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun ResumeDialog(ui: PlayerUi, act: PlayerActivity) {
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(120); runCatching { fr.requestFocus() } }
+    Column(
+        Modifier.width(560.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xF20D1017))
+            .border(1.dp, Pal.border, RoundedCornerShape(22.dp)).padding(30.dp)
+    ) {
+        Text(act.current().title, color = Pal.soft, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(6.dp))
+        Text("Reprendre la lecture ?", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(22.dp))
+        ResumeButton(Ico.play, "Reprendre à ${fmtTime(ui.resumeAt)}", Modifier.focusRequester(fr)) { act.chooseResume(true) }
+        Spacer(Modifier.height(10.dp))
+        ResumeButton(Ico.back10, "Recommencer depuis le début") { act.chooseResume(false) }
+    }
+}
+
+@Composable
+private fun ResumeButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    FocusBox(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().height(58.dp),
+        shape = RoundedCornerShape(16.dp),
+        bg = Pal.card, focusedBg = Pal.accent, focusedBorder = Pal.accent, scale = 1.03f
+    ) { _ ->
+        Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Text(label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

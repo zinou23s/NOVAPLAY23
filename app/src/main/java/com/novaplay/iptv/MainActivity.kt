@@ -23,6 +23,8 @@ import com.novaplay.iptv.ui.LiveScreen
 import com.novaplay.iptv.ui.LoginScreen
 import com.novaplay.iptv.ui.NovaTheme
 import com.novaplay.iptv.ui.Pal
+import com.novaplay.iptv.ui.PlaylistsScreen
+import com.novaplay.iptv.ui.SearchScreen
 import com.novaplay.iptv.ui.SeriesScreen
 import com.novaplay.iptv.ui.SettingsScreen
 import com.novaplay.iptv.ui.SplashScreen
@@ -36,6 +38,9 @@ sealed class Screen {
     data class Vod(val series: Boolean) : Screen()
     data class SeriesDetail(val series: Series) : Screen()
     data object Settings : Screen()
+    data object Playlists : Screen()
+    data object Search : Screen()
+    data object AddPlaylist : Screen()
 }
 
 class Nav(start: Screen) {
@@ -71,14 +76,20 @@ fun App(start: Screen) {
         when (val s = nav.stack.last()) {
             Screen.Splash -> SplashScreen(
                 onOk = { nav.replaceAll(Screen.Home) },
-                onFail = { nav.replaceAll(Screen.Login) }
+                onFail = { nav.replaceAll(if (Prefs.accounts.isEmpty()) Screen.Login else Screen.Playlists) }
             )
             Screen.Login -> LoginScreen(onOk = { nav.replaceAll(Screen.Home) })
             Screen.Home -> HomeScreen(nav)
             is Screen.Live -> LiveScreen(s.favoritesFirst)
             is Screen.Vod -> VodScreen(s.series, nav)
             is Screen.SeriesDetail -> SeriesScreen(s.series)
-            Screen.Settings -> SettingsScreen(onLogout = { nav.replaceAll(Screen.Login) })
+            Screen.Settings -> SettingsScreen(onPlaylists = { nav.go(Screen.Playlists) })
+            Screen.Search -> SearchScreen(nav)
+            Screen.Playlists -> PlaylistsScreen(
+                onSwitch = { nav.replaceAll(Screen.Splash) },
+                onAdd = { nav.go(Screen.AddPlaylist) }
+            )
+            Screen.AddPlaylist -> LoginScreen(onOk = { nav.replaceAll(Screen.Home) }, onCancel = { nav.back() })
         }
     }
 }

@@ -38,6 +38,12 @@ import com.novaplay.iptv.data.Prefs
 import com.novaplay.iptv.data.Repo
 import kotlinx.coroutines.launch
 
+/** Serveurs proposés dans la liste (nom affiché, adresse). */
+private val KNOWN_SERVERS = listOf(
+    "King 365" to "http://r656.dad",
+    "KDMAX" to "http://kdfgh.com:8080"
+)
+
 @Composable
 fun SplashScreen(onOk: () -> Unit, onFail: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
@@ -57,32 +63,34 @@ fun SplashScreen(onOk: () -> Unit, onFail: () -> Unit) {
         Spacer(Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton("Réessayer", { attempt++ }, autoFocus = true)
-            PillButton("Changer de compte", onFail)
+            PillButton("Mes playlists", onFail)
         }
     }
 }
 
 @Composable
-fun LoginScreen(onOk: () -> Unit) {
-    val saved = remember { Prefs.account }
-    var type by remember { mutableStateOf(saved?.type ?: Account.XTREAM) }
-    var server by remember { mutableStateOf(saved?.server ?: "") }
-    var user by remember { mutableStateOf(saved?.user ?: "") }
-    var pass by remember { mutableStateOf(saved?.pass ?: "") }
-    var m3u by remember { mutableStateOf(saved?.m3u ?: "") }
+fun LoginScreen(onOk: () -> Unit, onCancel: (() -> Unit)? = null) {
+    val count = remember { Prefs.accounts.size }
+    var type by remember { mutableStateOf(Account.XTREAM) }
+    var name by remember { mutableStateOf(if (count == 0) "Ma playlist" else "Playlist ${count + 1}") }
+    var server by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var m3u by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun submit() {
-        val acc = if (type == Account.XTREAM) Account(Account.XTREAM, server.trim(), user.trim(), pass.trim())
-        else Account(Account.M3U, m3u = m3u.trim())
+        val label = name.trim().ifEmpty { "Playlist ${count + 1}" }
+        val acc = if (type == Account.XTREAM) Account(Account.XTREAM, server.trim(), user.trim(), pass.trim(), id = Prefs.newId(), name = label)
+        else Account(Account.M3U, m3u = m3u.trim(), id = Prefs.newId(), name = label)
         if (type == Account.XTREAM && (acc.server.isEmpty() || acc.user.isEmpty())) { error = "Remplis le serveur et le nom d'utilisateur"; return }
         if (type == Account.M3U && acc.m3u.isEmpty()) { error = "Colle le lien de la playlist M3U"; return }
         busy = true; error = null
         scope.launch {
             runCatching { Repo.login(acc) }
-                .onSuccess { Prefs.account = acc; busy = false; onOk() }
+                .onSuccess { Prefs.saveAccount(acc); busy = false; onOk() }
                 .onFailure { busy = false; error = it.message ?: "Connexion impossible" }
         }
     }
@@ -94,7 +102,7 @@ fun LoginScreen(onOk: () -> Unit) {
         ) {
             BrandLogo()
             Spacer(Modifier.height(24.dp))
-            Text("Ajoute ta playlist", color = Pal.text, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (count == 0) "Ajoute ta playlist" else "Nouvelle playlist", color = Pal.text, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
             Text(
                 "Connexion avec les codes Xtream (serveur, utilisateur, mot de passe) ou avec un lien M3U.",
@@ -109,7 +117,22 @@ fun LoginScreen(onOk: () -> Unit) {
                     PillButton("Lien M3U", { type = Account.M3U }, selected = type == Account.M3U)
                 }
                 Spacer(Modifier.height(24.dp))
+                Field("Nom de la playlist (ex. Serveur 2)", name) { name = it }
                 if (type == Account.XTREAM) {
+                    // Serveurs déjà connus : un clic remplit l'adresse, qui reste modifiable à la main.
+                    Text("Choisir un serveur", color = Pal.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 14.dp)) {
+                        KNOWN_SERVERS.forEach { (label, url) ->
+                            PillButton(label, {
+                                server = url
+                                if (name.isBlank() || name.startsWith("Playlist") || name == "Ma playlist" ||
+                                    KNOWN_SERVERS.any { it.first == name }) name = label
+                            }, selected = server.trim().trimEnd('/') == url)
+                        }
+                        PillButton("Autre (à écrire)", {
+                            if (KNOWN_SERVERS.any { it.second == server.trim().trimEnd('/') }) server = ""
+                        }, selected = server.isNotBlank() && KNOWN_SERVERS.none { it.second == server.trim().trimEnd('/') })
+                    }
                     Field("Serveur (ex. http://exemple.com:8080)", server, KeyboardType.Uri) { server = it }
                     Field("Nom d'utilisateur", user) { user = it }
                     Field("Mot de passe", pass, password = true) { pass = it }
@@ -120,7 +143,10 @@ fun LoginScreen(onOk: () -> Unit) {
                     Text(it, color = Pal.live, fontSize = 15.sp, modifier = Modifier.padding(bottom = 12.dp))
                 }
                 Spacer(Modifier.height(8.dp))
-                PillButton("Se connecter", { submit() })
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton("Se connecter", { submit() })
+                    if (onCancel != null) PillButton("Annuler", onCancel)
+                }
             }
         }
     }

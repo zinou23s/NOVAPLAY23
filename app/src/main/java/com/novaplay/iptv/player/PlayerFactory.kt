@@ -25,12 +25,19 @@ object PlayerFactory {
         val (minB, maxB, playB) = when {
             preview -> Triple(2_500, 10_000, 800)
             Prefs.buffer == 0 -> Triple(4_000, 25_000, 1_000)
-            Prefs.buffer == 2 -> Triple(30_000, 120_000, 3_000)
-            else -> Triple(15_000, 60_000, 2_000)
+            Prefs.buffer == 2 -> Triple(30_000, 90_000, 3_000)
+            else -> Triple(15_000, 50_000, 2_000)
+        }
+        // Limite en taille : une vidéo 4K très lourde ne doit jamais remplir la mémoire de la télé.
+        val maxBytes = when {
+            preview -> 16 * 1024 * 1024
+            Prefs.buffer == 2 -> 96 * 1024 * 1024
+            else -> 64 * 1024 * 1024
         }
         val load = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minB, maxB, playB, playB * 2)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setTargetBufferBytes(maxBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
         // Même connexion que le reste de l'appli : passe mieux à travers un VPN.

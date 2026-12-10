@@ -60,7 +60,7 @@ import com.novaplay.iptv.data.Series
 import com.novaplay.iptv.play
 import kotlinx.coroutines.delay
 
-fun Movie.toPlayItem() = PlayItem(name, "Film", url, poster, live = false, resumeKey = key)
+fun Movie.toPlayItem() = PlayItem(name, "Film", url, poster, live = false, favKey = key, resumeKey = key)
 
 /** Accueil dynamique : menu latéral, mise en avant qui défile, rangées de contenus. */
 @Composable
@@ -97,11 +97,13 @@ fun HomeScreen(nav: Nav) {
         ) {
             Box(Modifier.padding(start = 6.dp, bottom = 22.dp)) { BrandLogo(42.dp) }
             NavItem("Accueil", Ico.home, selected = true, modifier = Modifier.focusRequester(first)) { }
-            NavItem("TV en direct", Ico.tv) { nav.go(Screen.Live()) }
-            NavItem("Films", Ico.film) { nav.go(Screen.Vod(series = false)) }
-            if (!isM3u) NavItem("Séries", Ico.series) { nav.go(Screen.Vod(series = true)) }
-            NavItem("Favoris", Ico.heart) { nav.go(Screen.Live(favoritesFirst = true)) }
+            NavItem("Rechercher", Ico.search, color = Pal.green, scale = 1.08f) { nav.go(Screen.Search) }
+            // Couleur propre à chaque grande rubrique, pour s'y retrouver d'un coup d'œil.
+            NavItem("TV en direct", Ico.tv, color = Pal.blue, scale = 1.12f) { nav.go(Screen.Live()) }
+            NavItem("Films", Ico.film, color = Color(0xFFFF9F1C), scale = 1.12f) { nav.go(Screen.Vod(series = false)) }
+            if (!isM3u) NavItem("Séries", Ico.series, color = Pal.violet, scale = 1.12f) { nav.go(Screen.Vod(series = true)) }
             Spacer(Modifier.weight(1f))
+            NavItem("Playlists", Ico.user) { nav.go(Screen.Playlists) }
             NavItem("Recharger", Ico.refresh) { nav.replaceAll(Screen.Splash) }
             NavItem("Paramètres", Ico.sliders) { nav.go(Screen.Settings) }
         }
@@ -146,7 +148,7 @@ fun HomeScreen(nav: Nav) {
                 }
                 item {
                     Text(
-                        Repo.expiry, color = Pal.muted, fontSize = 13.sp,
+                        (Prefs.account?.name?.let { "$it · " } ?: "") + Repo.expiry, color = Pal.muted, fontSize = 13.sp,
                         modifier = Modifier.padding(start = 40.dp)
                     )
                 }
@@ -161,15 +163,17 @@ private fun NavItem(
     icon: ImageVector,
     selected: Boolean = false,
     modifier: Modifier = Modifier,
+    color: Color = Pal.accent,
+    scale: Float = 1.04f,
     onClick: () -> Unit
 ) {
     FocusBox(
         onClick, modifier.fillMaxWidth().height(50.dp), RoundedCornerShape(14.dp),
         bg = if (selected) Pal.cardHi else Color.Transparent,
-        focusedBg = Pal.accent, focusedBorder = Pal.accent, scale = 1.03f
+        focusedBg = color, focusedBorder = color, scale = scale
     ) { f ->
         Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = if (f) Color.White else if (selected) Pal.accent else Pal.soft, modifier = Modifier.size(22.dp))
+            Icon(icon, null, tint = if (f) Color.White else if (selected) Pal.accent else if (color != Pal.accent) color else Pal.soft, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(14.dp))
             Text(
                 label, color = if (f || selected) Color.White else Pal.soft, fontSize = 16.sp,
@@ -240,7 +244,7 @@ private fun Hero(m: Movie?, onPlay: (Movie) -> Unit) {
 }
 
 @Composable
-private fun ContentRow(title: String, items: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+fun ContentRow(title: String, items: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     Column {
         Text(
             title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
@@ -257,7 +261,7 @@ private fun ContentRow(title: String, items: androidx.compose.foundation.lazy.La
 }
 
 @Composable
-private fun ChannelCard(c: Channel, onClick: () -> Unit) {
+fun ChannelCard(c: Channel, onClick: () -> Unit) {
     FocusBox(onClick, Modifier.width(170.dp).height(110.dp), RoundedCornerShape(16.dp), bg = Pal.card, focusedBg = Pal.cardHi, scale = 1.08f) { f ->
         Column(
             Modifier.fillMaxSize().padding(10.dp),

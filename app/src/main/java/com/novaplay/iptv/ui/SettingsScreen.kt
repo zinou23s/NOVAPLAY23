@@ -32,7 +32,7 @@ import com.novaplay.iptv.data.Prefs
 import com.novaplay.iptv.data.Repo
 
 @Composable
-fun SettingsScreen(onLogout: () -> Unit) {
+fun SettingsScreen(onPlaylists: () -> Unit) {
     var buffer by remember { mutableStateOf(Prefs.buffer) }
     var hls by remember { mutableStateOf(Prefs.liveHls) }
     var reconnect by remember { mutableStateOf(Prefs.autoReconnect) }
@@ -95,14 +95,14 @@ fun SettingsScreen(onLogout: () -> Unit) {
                 "Si les vidéos ne se lancent pas (surtout avec un VPN), essaie une autre identité."
             ) { ua = (ua + 1) % Net.userAgents.size; Prefs.userAgent = ua; Net.resetConnections() }
 
-            Section("Compte")
-            Option("Se déconnecter", "Changer de compte", Repo.expiry) {
-                Prefs.account = null
-                Repo.reset()
-                onLogout()
-            }
+            Section("Playlists")
+            Option(
+                "Mes playlists",
+                "${Prefs.accounts.size} serveur(s)",
+                "Active : " + (Prefs.account?.name ?: "") + " · " + Repo.expiry
+            ) { onPlaylists() }
             Spacer(Modifier.height(20.dp))
-            Text("Lecteur Z23 IPTV · version 1.1", color = Pal.muted, fontSize = 13.sp)
+            Text("Lecteur Z23 IPTV · version 1.5", color = Pal.muted, fontSize = 13.sp)
         }
     }
 }
