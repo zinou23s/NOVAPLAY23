@@ -52,6 +52,8 @@ class Nav(start: Screen) {
 
 fun Context.play(items: List<PlayItem>, index: Int) {
     if (items.isEmpty()) return
+    // Une seule connexion à la fois : on coupe l'aperçu avant d'ouvrir le lecteur.
+    com.novaplay.iptv.player.PreviewHolder.stop()
     PlayQueue.items = items
     PlayQueue.index = index.coerceIn(0, items.lastIndex)
     startActivity(Intent(this, PlayerActivity::class.java))

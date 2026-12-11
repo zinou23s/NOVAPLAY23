@@ -312,6 +312,10 @@ private fun LivePreview(c: Channel?) {
     val ctx = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val exo = remember { PlayerFactory.build(ctx, preview = true) }
+    DisposableEffect(exo) {
+        com.novaplay.iptv.player.PreviewHolder.player = exo
+        onDispose { if (com.novaplay.iptv.player.PreviewHolder.player === exo) com.novaplay.iptv.player.PreviewHolder.player = null }
+    }
     var showVideo by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(false) }
 
@@ -325,8 +329,8 @@ private fun LivePreview(c: Channel?) {
         exo.addListener(l)
         val obs = LifecycleEventObserver { _, e ->
             // On coupe l'aperçu quand on ouvre le lecteur plein écran, on le relance au retour.
-            if (e == Lifecycle.Event.ON_STOP) { exo.stop(); showVideo = false }
-            if (e == Lifecycle.Event.ON_START && exo.currentMediaItem != null) { exo.prepare(); exo.play() }
+            if (e == Lifecycle.Event.ON_PAUSE) { exo.stop(); showVideo = false }
+            if (e == Lifecycle.Event.ON_RESUME && exo.currentMediaItem != null) { exo.prepare(); exo.play() }
         }
         lifecycle.addObserver(obs)
         onDispose {

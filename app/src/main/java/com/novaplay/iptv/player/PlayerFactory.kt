@@ -17,6 +17,15 @@ import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.novaplay.iptv.data.Net
 import com.novaplay.iptv.data.Prefs
 
+/**
+ * Lecteur d'aperçu en cours (petite fenêtre). On le coupe AVANT d'ouvrir le plein écran :
+ * beaucoup d'abonnements n'acceptent qu'une seule connexion à la fois.
+ */
+object PreviewHolder {
+    var player: ExoPlayer? = null
+    fun stop() { runCatching { player?.stop() } }
+}
+
 /** Fabrique du moteur vidéo, partagé par le lecteur plein écran et l'aperçu. */
 @OptIn(UnstableApi::class)
 object PlayerFactory {

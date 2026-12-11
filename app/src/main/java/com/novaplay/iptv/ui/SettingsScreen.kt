@@ -102,7 +102,7 @@ fun SettingsScreen(onPlaylists: () -> Unit) {
                 "Active : " + (Prefs.account?.name ?: "") + " · " + Repo.expiry
             ) { onPlaylists() }
             Spacer(Modifier.height(20.dp))
-            Text("Lecteur Z23 IPTV · version 1.5", color = Pal.muted, fontSize = 13.sp)
+            Text("Lecteur Z23 IPTV · version 1.6", color = Pal.muted, fontSize = 13.sp)
         }
     }
 }

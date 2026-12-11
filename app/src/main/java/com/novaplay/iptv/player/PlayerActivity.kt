@@ -285,7 +285,9 @@ class PlayerActivity : ComponentActivity() {
         }
         retries++
         ui.message = "Reconnexion… ($retries/$max)\n" + PlayerFactory.explain(e.errorCode, e.errorCodeName)
-        handler.postDelayed(retry, (900L * retries).coerceAtMost(5_000L))
+        val wait = if (e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) 2_000L * retries else 900L * retries
+        handler.postDelayed(retry, wait.coerceAtMost(8_000L))
     }
 
     private fun flash(msg: String) {
